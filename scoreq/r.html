@@ -96,7 +96,7 @@ table.case td{white-space:nowrap;font-size:12.5px}table.case a{color:var(--ink);
 <div class="wrap">
   <header class="app"><div class="brand">KneeQ<small>結果受信 / Received results</small></div><a class="btn small" href="./">KneeQ本体</a></header>
   <main id="app"></main>
-  <div class="disc">患者さんのQRコードに含まれる結果をこの端末のブラウザ内で表示・保存しています。サーバーには送信されません。記録とタグもこの端末内のみに保存されます（研究IDのみ入力し、氏名・カルテ番号は入力しないでください）。</div>
+  <div class="disc">患者さんのQRコードに含まれる結果をこの端末のブラウザ内で表示・保存しています。ふだんはどこにも送信されず、記録とタグもこの端末内のみに保存されます。下の「スプレッドシート連携」を設定した端末だけ、保存した記録が設定先のスプレッドシートへ送られます（研究IDのみ入力し、氏名・カルテ番号は入力しないでください）。</div>
 </div>
 <script>
 "use strict";
@@ -280,7 +280,7 @@ function render(){
   }
   // 記録
   const ids=knownIds(); const tagsUsed=[...new Set(history.flatMap(recTags))];
-  h+=`<section class="card"><div class="rechead"><h2 style="margin:0">記録 <small>この端末内のみ・${history.length}件</small></h2>
+  h+=`<section class="card"><div class="rechead"><h2 style="margin:0">記録 <small>${sheet.url?"この端末＋スプレッドシート":"この端末内のみ"}・${history.length}件</small></h2>
   <span class="seg"><button class="btn small ${view.mode==="list"?"primary":""}" data-mode="list">一覧</button><button class="btn small ${view.mode==="case"?"primary":""}" data-mode="case">症例ごと</button></span></div>
   <div class="filters"><select id="f_id"><option value="">研究ID：すべて</option>${ids.map(i=>`<option ${view.fid===i?"selected":""}>${esc(i)}</option>`).join("")}</select>
   <select id="f_tag"><option value="">タグ：すべて</option>${tagsUsed.map(t=>`<option ${view.ftag===t?"selected":""}>${esc(t)}</option>`).join("")}</select>
