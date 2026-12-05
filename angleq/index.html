@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>AngleQ 画像の角度計測</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 通信を禁止する設定：画像も計測結果も、この端末の外へ送れない -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0E1416">
+<style>
+:root{--bg:#0E1416;--panel:#172024;--line:#2A383D;--text:#E6EEF0;--muted:#8FA3A9;--accent:#3FC1A8;--warn:#F2B84B;--danger:#F0705A;
+  --c-axis:#FFD34D;--c-med:#5CC8FF;--c-lat:#FF8FB1;--c-fem:#B6F36B;--c-a:#5CC8FF;--c-b:#FF8FB1;--c-opt:#B6F36B;--c-scale:#C9A7FF}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0;font-weight:700}
+.badge{font-size:12px;color:#1b1400;background:var(--warn);border-radius:999px;padding:2px 10px;font-weight:700}
+.local{font-size:12px;color:var(--muted)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line)}
+button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button.on{background:var(--accent);border-color:var(--accent);color:#04211c;font-weight:700}
+button.primary{border-color:var(--accent);color:var(--accent)}
+button.small{padding:4px 9px;font-size:13px}
+button:disabled{opacity:.4;cursor:default}
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;position:relative;min-width:0;background:#000}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#drop{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:16px;color:var(--muted)}
+#drop b{color:var(--text);font-size:17px}
+#stage.over{outline:3px dashed var(--accent);outline-offset:-6px}
+aside{width:340px;max-width:100%;border-left:1px solid var(--line);overflow:auto;padding:12px 16px 24px}
+aside h2{font-size:13px;color:var(--muted);margin:16px 0 6px;font-weight:700}
+aside h2:first-child{margin-top:0}
+.lm{display:flex;align-items:center;gap:8px;width:100%;text-align:left;margin-bottom:4px;padding:6px 10px}
+.lm .dot{width:12px;height:12px;border-radius:50%;flex:none;border:2px solid currentColor}
+.lm.done .dot{background:currentColor}
+.lm.act{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.lm small{color:var(--muted);display:block;line-height:1.3}
+.lm .t{color:var(--text)}
+.hint{font-size:13px;color:var(--muted);margin:4px 0 8px}
+table{width:100%;border-collapse:collapse}
+td{padding:5px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td.v{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;padding-left:8px}
+td small{color:var(--muted);font-weight:400}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+label{display:block;font-size:12px;color:var(--muted);margin-top:8px}
+input,select{font:inherit;color:var(--text);background:#0b1012;border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.note{font-size:12px;color:var(--muted);margin-top:10px}
+.msg{font-size:13px;color:var(--accent);min-height:1.4em;margin-top:6px}
+@media (max-width:820px){main{flex-direction:column}#stage{flex:none;height:58vh}aside{width:100%;border-left:0;border-top:1px solid var(--line);overflow:visible}body{height:auto}html{height:auto}}
+</style>
+</head>
+<body>
+<header>
+  <h1>AngleQ</h1><span class="badge">研究・教育用（診断には使いません）</span>
+  <span class="local">画像はこの端末の中だけで処理します。どこにも送りません。保存もしません。</span>
+</header>
+<div class="tabs" id="tabs"></div>
+<main>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="drop"><b>画像を開いてください</b>
+      <div>ここにドラッグ／貼り付け（⌘V）／下のボタンから選ぶ<br>JPEG・PNG（スクリーンショットで可）</div>
+      <button class="primary" id="b_open">画像を選ぶ</button>
+      <div class="note">氏名やIDが写り込んでいない画像を使ってください。</div>
+    </div>
+    <input type="file" id="file" accept="image/*" hidden>
+  </div>
+  <aside>
+    <h2>打つ点（上から順に、画像をタップ）</h2>
+    <div class="hint" id="hint"></div>
+    <div id="lms"></div>
+    <div class="row">
+      <button class="small" id="b_undo">元に戻す</button>
+      <button class="small" id="b_del">選んだ点を消す</button>
+      <button class="small" id="b_clear">この計測の点を全部消す</button>
+    </div>
+    <div id="scalebox" hidden>
+      <label>2点の間の実際の長さ（mm）</label><input id="i_mm" inputmode="decimal" placeholder="例: 25.4">
+    </div>
+    <h2>結果</h2>
+    <table id="res"></table>
+    <div class="note" id="defn"></div>
+    <h2>記録用の情報（任意）</h2>
+    <div class="grid">
+      <div><label>研究ID（氏名・カルテ番号は入れない）</label><input id="i_id" autocomplete="off" placeholder="例: ACL013"></div>
+      <div><label>左右</label><select id="i_side"><option value="">—</option><option>右</option><option>左</option></select></div>
+      <div><label>身長（cm）</label><input id="i_h" inputmode="decimal" placeholder="例: 172"></div>
+      <div><label>メモ</label><input id="i_memo" autocomplete="off"></div>
+    </div>
+    <div class="note">身長は今は記録するだけです（短いX線の補正は、検証してから足します）。</div>
+    <h2>書き出し（この端末の中に保存）</h2>
+    <div class="row">
+      <button class="small" id="b_copy">結果をコピー</button>
+      <button class="small" id="b_json">点の座標を保存</button>
+      <button class="small" id="b_png">線入り画像を保存</button>
+      <button class="small" id="b_new">別の画像を開く</button>
+      <button class="small" id="b_fit">全体を表示</button>
+    </div>
+    <div class="msg" id="msg"></div>
+    <div class="note">操作：点はつまんで動かせます。何もない所をドラッグで移動、ホイール／2本指で拡大。線入り画像を保存するときは、氏名などが写っていないか確かめてください。</div>
+  </aside>
+</main>
+<script>
+"use strict";
+// ───────── 計測の定義 ─────────
+// 点: [キー, 名前, 説明, 色グループ, 任意か]
+const MODES={
+  knee:{name:"膝 側面（PTS・ATS）",pts:[
+    ["a1","軸① 近位・前","脛骨骨幹の近位側、前の皮質","axis"],
+    ["a2","軸② 近位・後ろ","同じ高さの、後ろの皮質","axis"],
+    ["a3","軸③ 遠位・前","脛骨骨幹の遠位側、前の皮質","axis"],
+    ["a4","軸④ 遠位・後ろ","同じ高さの、後ろの皮質","axis"],
+    ["m1","内側プラトー 前縁","","med"],
+    ["m2","内側プラトー 後縁","","med"],
+    ["l1","外側プラトー 前縁","","lat"],
+    ["l2","外側プラトー 後縁","","lat"],
+    ["fm","大腿骨 内側顆の最後方点","ATS用（任意）","fem",1],
+    ["fl","大腿骨 外側顆の最後方点","ATS用（任意）","fem",1]],
+   defn:"軸＝近位2点の中点と遠位2点の中点を結ぶ線。PTS＝軸に垂直な線に対するプラトーの傾き（後ろ下がりが＋）。ATS＝軸に垂直な向きで測った「プラトー後縁」と「大腿骨顆の最後方点」の距離（脛骨が前にあると＋）。%はプラトー前後径に対する割合。"},
+  hka:{name:"下肢全長（HKA・%MA）",pts:[
+    ["h","大腿骨頭の中心","","a"],
+    ["k","膝の中心","","a"],
+    ["an","足関節の中心","","a"],
+    ["pm","脛骨プラトー 内側端","%MA用（任意）","opt",1],
+    ["pl","脛骨プラトー 外側端","%MA用（任意）","opt",1]],
+   defn:"HKA＝膝の中心で、骨頭中心への線と足関節中心への線がつくる角（まっすぐで180°）。%MA＝骨頭中心と足関節中心を結ぶ線がプラトーを横切る位置（内側端0%、外側端100%）。"},
+  cobb:{name:"Cobb角",pts:[
+    ["c1","上の椎体の終板 ①","上位終椎の上縁の端","a"],
+    ["c2","上の椎体の終板 ②","同じ終板のもう一方の端","a"],
+    ["c3","下の椎体の終板 ①","下位終椎の下縁の端","b"],
+    ["c4","下の椎体の終板 ②","同じ終板のもう一方の端","b"]],
+   defn:"2本の終板の線がつくる角（0〜90°で表示）。"},
+  free:{name:"自由な角度",pts:[
+    ["f1","線A ①","","a"],["f2","線A ②","","a"],
+    ["f3","線B ①","","b"],["f4","線B ②","","b"]],
+   defn:"線A（①→②）と線B（①→②）の向きがつくる角と、その補角。"},
+  scale:{name:"スケール（mm）",pts:[
+    ["s1","長さの分かる物の端 ①","マーカー球・定規など","scale"],
+    ["s2","長さの分かる物の端 ②","","scale"]],
+   defn:"画像の中で長さの分かる2点を打ち、実際の長さを入れると、ATS を mm でも表示します。入れなければ画素と%だけ表示します。"}
+};
+// 画像の上に出す短い名前（点が近いと長い名前は重なるため）
+const SHORT={a1:"①",a2:"②",a3:"③",a4:"④",m1:"内前",m2:"内後",l1:"外前",l2:"外後",fm:"内顆",fl:"外顆",h:"骨頭",k:"膝",an:"足",pm:"内端",pl:"外端",c1:"上①",c2:"上②",c3:"下①",c4:"下②",f1:"A①",f2:"A②",f3:"B①",f4:"B②",s1:"①",s2:"②"};
+const COLORS={axis:"--c-axis",med:"--c-med",lat:"--c-lat",fem:"--c-fem",a:"--c-a",b:"--c-b",opt:"--c-opt",scale:"--c-scale"};
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ───────── 幾何 ─────────
+const sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y}), dot=(a,b)=>a.x*b.x+a.y*b.y, len=a=>Math.hypot(a.x,a.y);
+const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2}), perp=a=>({x:-a.y,y:a.x}), neg=a=>({x:-a.x,y:-a.y});
+const unit=a=>{const l=len(a)||1;return {x:a.x/l,y:a.y/l};};
+const deg=r=>r*180/Math.PI;
+const f1=v=>(Math.round(v*10)/10).toFixed(1);
+function lineAngle(p1,p2,p3,p4){ // 2本の線の向きの角 0〜180
+  const u=unit(sub(p2,p1)),v=unit(sub(p4,p3));
+  return deg(Math.acos(Math.max(-1,Math.min(1,dot(u,v)))));
+}
+function mmPerPx(P){const s=P.scale;if(!s.s1||!s.s2||!(S.mm>0))return 0;const d=len(sub(s.s1,s.s2));return d>0?S.mm/d:0;}
+// 計算。rows=[名前, 値, 補足]、lines=[{a,b,g,ext,dash}]
+function compute(mode,P){
+  const p=P[mode],rows=[],lines=[];
+  if(mode==="knee"){
+    let d=null,pmid,dmid;
+    if(p.a1&&p.a2)lines.push({a:p.a1,b:p.a2,g:"axis",dash:1});
+    if(p.a3&&p.a4)lines.push({a:p.a3,b:p.a4,g:"axis",dash:1});
+    if(p.a1&&p.a2&&p.a3&&p.a4){pmid=mid(p.a1,p.a2);dmid=mid(p.a3,p.a4);
+      if(len(sub(pmid,dmid))>0){d=unit(sub(pmid,dmid));lines.push({a:dmid,b:pmid,g:"axis",ext:1});}}
+    const slope=(ant,post)=>{let a=perp(d);const v=sub(ant,post);if(dot(v,a)<0)a=neg(a);return deg(Math.atan2(dot(v,d),dot(v,a)));};
+    const ats=(ant,post,cond)=>{let a=perp(d);const v=sub(ant,post);if(dot(v,a)<0)a=neg(a);const px=dot(sub(post,cond),a),ap=Math.abs(dot(v,a));return {px,pct:ap>0?px/ap*100:NaN,foot:{x:cond.x+a.x*px,y:cond.y+a.y*px}};};
+    if(p.m1&&p.m2)lines.push({a:p.m1,b:p.m2,g:"med"});
+    if(p.l1&&p.l2)lines.push({a:p.l1,b:p.l2,g:"lat"});
+    let sm=null,sl=null;
+    if(d&&p.m1&&p.m2)sm=slope(p.m1,p.m2);
+    if(d&&p.l1&&p.l2)sl=slope(p.l1,p.l2);
+    rows.push(["内側 PTS",sm===null?"—":f1(sm)+"°",""]);
+    rows.push(["外側 PTS",sl===null?"—":f1(sl)+"°",""]);
+    rows.push(["外側 − 内側",sm===null||sl===null?"—":f1(sl-sm)+"°",""]);
+    const k=mmPerPx(P);
+    const atsRow=(nm,ant,post,cond,g)=>{
+      if(!(d&&ant&&post&&cond)){rows.push([nm,"—",""]);return;}
+      const r=ats(ant,post,cond);lines.push({a:cond,b:r.foot,g:"fem",dash:1});
+      rows.push([nm,(k?f1(r.px*k)+" mm":f1(r.px)+" px"),"プラトー前後径の "+f1(r.pct)+"%"]);
+    };
+    atsRow("内側 ATS",p.m1,p.m2,p.fm);atsRow("外側 ATS",p.l1,p.l2,p.fl);
+  } else if(mode==="hka"){
+    if(p.h&&p.k)lines.push({a:p.h,b:p.k,g:"a"});
+    if(p.k&&p.an)lines.push({a:p.k,b:p.an,g:"a"});
+    if(p.h&&p.an)lines.push({a:p.h,b:p.an,g:"axis",dash:1});
+    if(p.pm&&p.pl)lines.push({a:p.pm,b:p.pl,g:"opt"});
+    let hka=null;
+    if(p.h&&p.k&&p.an)hka=lineAngle(p.k,p.h,p.k,p.an);
+    rows.push(["HKA",hka===null?"—":f1(hka)+"°",hka===null?"":"180°との差 "+f1(180-hka)+"°"]);
+    let ma=null;
+    if(p.h&&p.an&&p.pm&&p.pl){ // 線 h-an と 線 pm-pl の交点を pm→pl の割合で
+      const r=sub(p.pl,p.pm),s=sub(p.an,p.h),den=r.x*s.y-r.y*s.x;
+      if(Math.abs(den)>1e-9){const q=sub(p.h,p.pm);ma=(q.x*s.y-q.y*s.x)/den*100;}
+    }
+    rows.push(["%MA",ma===null?"—":f1(ma)+"%",ma===null?"":(ma<50?"内側寄り（内反）":ma>50?"外側寄り（外反）":"中央")]);
+  } else if(mode==="cobb"){
+    if(p.c1&&p.c2)lines.push({a:p.c1,b:p.c2,g:"a",ext:1});
+    if(p.c3&&p.c4)lines.push({a:p.c3,b:p.c4,g:"b",ext:1});
+    let c=null;if(p.c1&&p.c2&&p.c3&&p.c4){c=lineAngle(p.c1,p.c2,p.c3,p.c4);if(c>90)c=180-c;}
+    rows.push(["Cobb角",c===null?"—":f1(c)+"°",""]);
+  } else if(mode==="free"){
+    if(p.f1&&p.f2)lines.push({a:p.f1,b:p.f2,g:"a"});
+    if(p.f3&&p.f4)lines.push({a:p.f3,b:p.f4,g:"b"});
+    let a=null;if(p.f1&&p.f2&&p.f3&&p.f4)a=lineAngle(p.f1,p.f2,p.f3,p.f4);
+    rows.push(["角度",a===null?"—":f1(a)+"°",a===null?"":"補角 "+f1(180-a)+"°"]);
+  } else if(mode==="scale"){
+    if(p.s1&&p.s2)lines.push({a:p.s1,b:p.s2,g:"scale"});
+    const dpx=p.s1&&p.s2?len(sub(p.s1,p.s2)):null,k=mmPerPx(P);
+    rows.push(["2点の距離",dpx===null?"—":f1(dpx)+" px",""]);
+    rows.push(["スケール",k?(Math.round(k*10000)/10000)+" mm/px":"—",""]);
+  }
+  return {rows,lines};
+}
+
+// ───────── 状態 ─────────
+const emptyPts=()=>Object.fromEntries(Object.keys(MODES).map(m=>[m,{}]));
+const S={mode:"knee",pts:emptyPts(),active:"a1",img:null,iw:0,ih:0,mm:0,undo:[],fname:""};
+const V={s:1,x:0,y:0};
+const $=id=>document.getElementById(id);
+const cv=$("cv"),ctx=cv.getContext("2d"),stage=$("stage");
+let cw=0,ch=0,dpr=1;
+function nextUnplaced(){const m=MODES[S.mode],p=S.pts[S.mode];const q=m.pts.find(x=>!p[x[0]]);return q?q[0]:null;}
+function pushUndo(){S.undo.push(JSON.stringify({pts:S.pts,active:S.active,mode:S.mode}));if(S.undo.length>100)S.undo.shift();}
+
+// ───────── 描画 ─────────
+function resize(){dpr=window.devicePixelRatio||1;const r=stage.getBoundingClientRect();cw=r.width;ch=r.height;cv.width=Math.max(1,Math.round(cw*dpr));cv.height=Math.max(1,Math.round(ch*dpr));draw();}
+function fit(){if(!S.img)return;V.s=Math.min(cw/S.iw,ch/S.ih)*0.96;V.x=(cw-S.iw*V.s)/2;V.y=(ch-S.ih*V.s)/2;draw();}
+// T: 画像座標→キャンバス座標、u: 線や文字の大きさの単位
+function paint(c,T,u,W,H,withLabels){
+  const X=p=>({x:p.x*T.s+T.x,y:p.y*T.s+T.y});
+  const R=compute(S.mode,S.pts);
+  c.lineCap="round";
+  R.lines.forEach(L=>{let a=X(L.a),b=X(L.b);
+    if(L.ext){const d=unit(sub(b,a)),far=(W+H)*2;a={x:a.x-d.x*far,y:a.y-d.y*far};b={x:b.x+d.x*far,y:b.y+d.y*far};}
+    c.strokeStyle=css(COLORS[L.g]);c.lineWidth=(L.dash?1.5:2.2)*u;c.setLineDash(L.dash?[6*u,5*u]:[]);
+    c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke();});
+  c.setLineDash([]);
+  MODES[S.mode].pts.forEach(q=>{const p=S.pts[S.mode][q[0]];if(!p)return;const s=X(p),col=css(COLORS[q[3]]),act=q[0]===S.active;
+    c.beginPath();c.arc(s.x,s.y,(act?7:5)*u,0,7);c.fillStyle="rgba(0,0,0,.55)";c.fill();c.lineWidth=2*u;c.strokeStyle=col;c.stroke();
+    c.beginPath();c.arc(s.x,s.y,1.6*u,0,7);c.fillStyle=col;c.fill();
+    if(withLabels){c.font=`${12*u}px -apple-system,"Hiragino Sans",sans-serif`;const t=SHORT[q[0]]||q[1];const w=c.measureText(t).width;
+      c.fillStyle="rgba(0,0,0,.6)";c.fillRect(s.x+9*u,s.y-18*u,w+8*u,16*u);c.fillStyle=col;c.fillText(t,s.x+13*u,s.y-6*u);}
+  });
+  return R;
+}
+let raf=0;
+function draw(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;drawNow();});}
+function drawNow(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle="#000";ctx.fillRect(0,0,cw,ch);
+  if(S.img){ctx.imageSmoothingEnabled=V.s<3;ctx.drawImage(S.img,V.x,V.y,S.iw*V.s,S.ih*V.s);
+    paint(ctx,V,1,cw,ch,true);
+    if(drag)loupe(S.pts[S.mode][drag]);}
+  panel();
+}
+function loupe(p){if(!p)return;const r=62,z=Math.max(V.s*2.5,2),sx=p.x*V.s+V.x,sy=p.y*V.s+V.y;
+  const cx=(sx<r*2+30&&sy<r*2+30)?cw-r-14:r+14,cy=r+14;
+  ctx.save();ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.clip();ctx.fillStyle="#000";ctx.fillRect(cx-r,cy-r,r*2,r*2);
+  ctx.imageSmoothingEnabled=false;ctx.drawImage(S.img,cx-p.x*z,cy-p.y*z,S.iw*z,S.ih*z);
+  ctx.strokeStyle="#fff";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(cx-10,cy);ctx.lineTo(cx+10,cy);ctx.moveTo(cx,cy-10);ctx.lineTo(cx,cy+10);ctx.stroke();
+  ctx.restore();ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.strokeStyle=css("--accent");ctx.lineWidth=2;ctx.stroke();}
+
+// ───────── 右の欄 ─────────
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let panelKey="";
+function panel(){
+  const m=MODES[S.mode],p=S.pts[S.mode],R=compute(S.mode,S.pts);
+  const key=JSON.stringify([S.mode,S.active,Object.keys(p),R.rows,!!S.img,S.undo.length>0]);
+  if(key===panelKey)return;panelKey=key;
+  $("tabs").innerHTML=Object.keys(MODES).map(k=>`<button class="${k===S.mode?"on":""}" data-mode="${k}">${esc(MODES[k].name)}</button>`).join("");
+  const act=m.pts.find(q=>q[0]===S.active);
+  $("hint").textContent=!S.img?"まず画像を開いてください。":act?(p[act[0]]?`「${act[1]}」を選択中。つまんで動かせます。`:`次に打つ点：「${act[1]}」`):"すべて打ち終わりました。点はつまんで直せます。";
+  $("lms").innerHTML=m.pts.map(q=>`<button class="lm ${p[q[0]]?"done":""} ${q[0]===S.active?"act":""}" data-k="${q[0]}" style="color:${css(COLORS[q[3]])}"><span class="dot"></span><span class="t">${esc(q[1])}${q[2]?`<small>${esc(q[2])}</small>`:""}</span></button>`).join("");
+  $("res").innerHTML=R.rows.map(r=>`<tr><td>${esc(r[0])}${r[2]?`<br><small>${esc(r[2])}</small>`:""}</td><td class="v">${esc(r[1])}</td></tr>`).join("");
+  $("defn").textContent=m.defn;
+  $("scalebox").hidden=S.mode!=="scale";
+  $("b_undo").disabled=!S.undo.length;$("b_del").disabled=!p[S.active];
+  $("drop").style.display=S.img?"none":"flex";
+  document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{S.mode=b.dataset.mode;S.active=nextUnplaced()||MODES[S.mode].pts[0][0];draw();});
+  document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{S.active=b.dataset.k;draw();});
+}
+function say(t){$("msg").textContent=t;if(t)setTimeout(()=>{if($("msg").textContent===t)$("msg").textContent="";},4000);}
+
+// ───────── 画像の読み込み（端末の中だけ） ─────────
+function loadFile(f){
+  if(!f||!/^image\//.test(f.type)){say("画像ファイル（JPEG・PNG）を選んでください。");return;}
+  const url=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{URL.revokeObjectURL(url);S.img=im;S.iw=im.naturalWidth;S.ih=im.naturalHeight;S.fname=f.name||"";S.pts=emptyPts();S.undo=[];S.mm=0;$("i_mm").value="";S.active=MODES[S.mode].pts[0][0];panelKey="";fit();};
+  im.onerror=()=>{URL.revokeObjectURL(url);say("この画像は開けませんでした。");};
+  im.src=url;
+}
+$("b_open").onclick=$("b_new").onclick=()=>$("file").click();
+$("file").onchange=e=>{loadFile(e.target.files[0]);e.target.value="";};
+stage.addEventListener("dragover",e=>{e.preventDefault();stage.classList.add("over");});
+stage.addEventListener("dragleave",()=>stage.classList.remove("over"));
+stage.addEventListener("drop",e=>{e.preventDefault();stage.classList.remove("over");loadFile(e.dataTransfer.files[0]);});
+window.addEventListener("paste",e=>{const it=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith("image/"));if(it){e.preventDefault();loadFile(it.getAsFile());}});
+
+// ───────── 操作 ─────────
+const ptrs=new Map();let drag=null,cand=null,pan=null,pinch=null,moved=false,skipTap=false;
+const pos=e=>{const r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
+const toImg=p=>({x:(p.x-V.x)/V.s,y:(p.y-V.y)/V.s});
+const clampImg=p=>({x:Math.max(0,Math.min(S.iw,p.x)),y:Math.max(0,Math.min(S.ih,p.y))});
+function hit(p,rad){let best=null,bd=rad;MODES[S.mode].pts.forEach(q=>{const t=S.pts[S.mode][q[0]];if(!t)return;const d=Math.hypot(t.x*V.s+V.x-p.x,t.y*V.s+V.y-p.y);if(d>rad)return;if(q[0]===S.active){best=q[0];bd=-1;}else if(d<=bd){bd=d;best=q[0];}});return best;}
+function zoomAt(p,f){const ns=Math.max(0.02,Math.min(60,V.s*f));const i=toImg(p);V.s=ns;V.x=p.x-i.x*ns;V.y=p.y-i.y*ns;draw();}
+cv.addEventListener("pointerdown",e=>{if(!S.img)return;cv.setPointerCapture(e.pointerId);const p=pos(e);ptrs.set(e.pointerId,p);
+  if(ptrs.size===2){drag=null;cand=null;pan=null;skipTap=true;const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y)||1,s:V.s,c:toImg(mid(a,b))};return;}
+  moved=false;const h=hit(p,e.pointerType==="touch"?26:13);
+  if(h)cand={k:h,p};else pan={p,x:V.x,y:V.y};draw();});
+cv.addEventListener("pointermove",e=>{if(!ptrs.has(e.pointerId))return;const p=pos(e);ptrs.set(e.pointerId,p);
+  if(pinch&&ptrs.size>=2){const [a,b]=[...ptrs.values()];const c=mid(a,b);V.s=Math.max(0.02,Math.min(60,pinch.s*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d));V.x=c.x-pinch.c.x*V.s;V.y=c.y-pinch.c.y*V.s;draw();return;}
+  if(cand&&Math.hypot(p.x-cand.p.x,p.y-cand.p.y)>4){pushUndo();drag=cand.k;S.active=drag;cand=null;}
+  if(drag){S.pts[S.mode][drag]=clampImg(toImg(p));draw();}
+  else if(pan){if(Math.hypot(p.x-pan.p.x,p.y-pan.p.y)>5)moved=true;if(moved){V.x=pan.x+p.x-pan.p.x;V.y=pan.y+p.y-pan.p.y;draw();}}});
+function up(e){if(!ptrs.has(e.pointerId))return;const p=pos(e);ptrs.delete(e.pointerId);
+  if(pinch){if(ptrs.size<2){pinch=null;pan=null;}if(!ptrs.size)skipTap=false;return;}
+  const place=()=>{const k=S.active&&!S.pts[S.mode][S.active]?S.active:null;if(!k)return false;
+    const i=toImg(p);if(i.x>=0&&i.y>=0&&i.x<=S.iw&&i.y<=S.ih){pushUndo();S.pts[S.mode][k]=i;S.active=nextUnplaced()||k;}return true;};
+  if(drag){drag=null;}
+  else if(cand){const k=cand.k;cand=null;if(e.type==="pointerup"&&!skipTap){if(!place())S.active=k;}} // 重なる点（内側と外側の縁など）も打てる。打つ点がなければ選ぶだけ
+  else if(pan&&!moved&&!skipTap&&e.type==="pointerup"){const k=S.active&&!S.pts[S.mode][S.active]?S.active:nextUnplaced();
+    if(k){const i=toImg(p);if(i.x>=0&&i.y>=0&&i.x<=S.iw&&i.y<=S.ih){pushUndo();S.pts[S.mode][k]=i;S.active=nextUnplaced()||k;}}}
+  pan=null;if(!ptrs.size)skipTap=false;draw();}
+cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",up);
+cv.addEventListener("wheel",e=>{if(!S.img)return;e.preventDefault();zoomAt(pos(e),Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)));},{passive:false});
+$("b_fit").onclick=fit;
+$("b_undo").onclick=()=>{const s=S.undo.pop();if(!s)return;const j=JSON.parse(s);S.pts=j.pts;S.active=j.active;S.mode=j.mode;draw();};
+$("b_del").onclick=()=>{if(!S.pts[S.mode][S.active])return;pushUndo();delete S.pts[S.mode][S.active];draw();};
+$("b_clear").onclick=()=>{if(!Object.keys(S.pts[S.mode]).length)return;pushUndo();S.pts[S.mode]={};S.active=MODES[S.mode].pts[0][0];draw();};
+$("i_mm").oninput=e=>{S.mm=parseFloat(e.target.value.replace(",","."))||0;panelKey="";draw();};
+window.addEventListener("keydown",e=>{if((e.metaKey||e.ctrlKey)&&e.key==="z"&&!/INPUT|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$("b_undo").onclick();}});
+window.addEventListener("resize",resize);
+
+// ───────── 書き出し（端末の中だけ） ─────────
+function info(){return {id:$("i_id").value.trim(),side:$("i_side").value,height_cm:$("i_h").value.trim(),memo:$("i_memo").value.trim()};}
+function allResults(){const out=[];Object.keys(MODES).forEach(m=>{if(!Object.keys(S.pts[m]).length)return;compute(m,S.pts).rows.forEach(r=>{if(r[1]!=="—")out.push([MODES[m].name,r[0],r[1],r[2]]);});});return out;}
+function stamp(){const d=new Date(),z=n=>String(n).padStart(2,"0");return `${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}`;}
+function save(blob,name){const a=document.createElement("a"),u=URL.createObjectURL(blob);a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);}
+const base=()=>"angleq_"+(info().id.replace(/[^\w\-]/g,"")||"noid")+"_"+stamp();
+$("b_copy").onclick=()=>{const i=info(),rs=allResults();if(!rs.length){say("まだ結果がありません。");return;}
+  const t=[["研究ID",i.id],["左右",i.side],["身長(cm)",i.height_cm],["メモ",i.memo],...rs.map(r=>[r[0]+" "+r[1],r[2]+(r[3]?"（"+r[3]+"）":"")])].map(r=>r.join("\t")).join("\n");
+  (navigator.clipboard?.writeText?navigator.clipboard.writeText(t):Promise.reject()).then(()=>say("結果をコピーしました。")).catch(()=>{prompt("コピーしてください",t);});};
+$("b_json").onclick=()=>{if(!S.img){say("まず画像を開いてください。");return;}
+  const j={app:"AngleQ",version:1,saved:new Date().toISOString(),...info(),image:{width:S.iw,height:S.ih},scale_mm_per_px:mmPerPx(S.pts)||null,points_px:S.pts,results:allResults().map(r=>({measure:r[0],item:r[1],value:r[2],note:r[3]}))};
+  save(new Blob([JSON.stringify(j,null,1)],{type:"application/json"}),base()+".json");say("点の座標を保存しました（画像は含みません）。");};
+$("b_png").onclick=()=>{if(!S.img){say("まず画像を開いてください。");return;}
+  const k=Math.min(1,4096/Math.max(S.iw,S.ih)),w=Math.round(S.iw*k),h=Math.round(S.ih*k),c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");
+  x.drawImage(S.img,0,0,w,h);const u=Math.max(1,Math.max(w,h)/900);const R=paint(x,{s:k,x:0,y:0},u,w,h,true);
+  const lines=[MODES[S.mode].name,...R.rows.filter(r=>r[1]!=="—").map(r=>r[0]+"  "+r[1]+(r[2]?"  （"+r[2]+"）":"")),"AngleQ 研究・教育用"];
+  x.font=`${14*u}px -apple-system,"Hiragino Sans",sans-serif`;const bw=Math.max(...lines.map(l=>x.measureText(l).width))+20*u,bh=lines.length*20*u+12*u;
+  x.fillStyle="rgba(0,0,0,.7)";x.fillRect(8*u,8*u,bw,bh);x.fillStyle="#fff";lines.forEach((l,i)=>x.fillText(l,18*u,8*u+(i+1)*20*u));
+  c.toBlob(b=>{if(b){save(b,base()+".png");say("線入り画像を保存しました。");}else say("画像を保存できませんでした。");},"image/png");};
+
+resize();
+</script>
+</body>
+</html>
