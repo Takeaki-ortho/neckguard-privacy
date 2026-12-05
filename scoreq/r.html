@@ -186,13 +186,14 @@ function tpFromPayload(t){
 function recTags(x){return x.tags||[];}
 function recId(x){return x.id||"";}
 function recTp(x){return x.tp||"";}
-function csvOf(P,x){
+function rowsOf(P,x){
   const rows=[];
   const base=[P.date?fmtD(P.date):"",recId(x),recTp(x),recTags(x).join(" / "),(x.memo||""),timingLabel(P.timing),P.side,P.surg?fmtD(P.surg):""];
   P.qs.forEach(q=>{q.scores.forEach(s=>rows.push([...base,NAMES[q.qid]||q.qid,s.key,s.value===null?"":s.value,s.max,q.answers.map(a=>a===null?"":a).join(" ")]));});
   P.recs.forEach(r=>{r.scores.forEach(s=>rows.push([fmtD(r.date),recId(x),recTp(x),recTags(x).join(" / "),(x.memo||""),r.kind==="pre"?"術前":r.kind==="post"?"術後":"",P.side,"",NAMES[r.qid]||r.qid,s.key,s.value===null?"":s.value,s.max,""]));});
-  return rows.map(r=>r.map(v=>String(v).replace(/[,\n]/g," ")).join(","));
+  return rows;
 }
+function csvOf(P,x){return rowsOf(P,x).map(r=>r.map(v=>String(v).replace(/[,\n]/g," ")).join(","));}
 const CSV_HEAD="回答日,研究ID,時点,タグ,メモ,時期(患者入力),術側,手術日,質問票,下位尺度,スコア,満点,回答";
 function loadLS(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function saveLS(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
@@ -200,6 +201,37 @@ let history=loadLS("sq_received",[]);
 let tagVocab=loadLS("kq_tagvocab",DEFAULT_TAGS);
 let view=loadLS("kq_view",{mode:"list",fid:"",ftag:"",q:""});
 let current=null,parseErr="",edit=null;
+// ── スプレッドシート連携（送り先URLはこの端末の設定にだけ保存。未設定なら何も送らない）
+let sheet=loadLS("kq_sheet",{url:""});
+let sheetMsg={cls:"sub",text:""};
+const SHEET_URL_OK=/^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec|http:\/\/127\.0\.0\.1:\d+\/.*)$/;
+function hashOf(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(36);}
+function recKey(x){return x.ts+"-"+hashOf(x.raw);}
+function unsent(){return history.filter(x=>!x.sent);}
+async function postSheet(body){
+  const r=await fetch(sheet.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body),redirect:"follow"});
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  const j=await r.json();if(!j||!j.ok)throw new Error((j&&j.error)||"送り先から失敗の返事");
+  return j;
+}
+async function sendRecs(list){
+  if(!sheet.url||!list.length)return 0;
+  const records=[];
+  list.forEach(x=>{try{records.push({key:recKey(x),rows:rowsOf(parse("#"+x.raw),x).map(r=>r.map(v=>String(v)))});}catch(e){}});
+  if(!records.length)return 0;
+  await postSheet({kneeq:1,records});
+  const keys=new Set(records.map(r=>r.key));const now=Date.now();
+  history.forEach(x=>{if(keys.has(recKey(x)))x.sent=now;});
+  saveLS("sq_received",history);
+  return records.length;
+}
+function syncNow(list){
+  if(!sheet.url)return Promise.resolve();
+  sheetMsg={cls:"sub",text:"スプレッドシートへ送信中…"};showSheetMsg();
+  return sendRecs(list).then(n=>{sheetMsg={cls:"ok",text:n?`スプレッドシートへ ${n} 件送りました`:"送るものはありません"};render();})
+    .catch(e=>{sheetMsg={cls:"err",text:"送れませんでした（"+e.message+"）。記録は端末に残っています。電波のある所で「未送信を送る」を押してください。"};render();});
+}
+function showSheetMsg(){const el=document.getElementById("sheetmsg");if(el){el.className=sheetMsg.cls;el.textContent=sheetMsg.text;}}
 function startEdit(){
   if(!current){edit=null;return;}
   const ex=history.find(x=>x.raw===current.raw);
@@ -258,7 +290,7 @@ function render(){
   else if(view.mode==="list"){
     h+=`<div class="tblwrap"><table class="recs"><thead><tr><th>回答日</th><th>研究ID</th><th>時点</th><th>スコア</th><th>タグ</th><th></th></tr></thead><tbody>`;
     list.forEach(x=>{let P;try{P=parse("#"+x.raw);}catch(e){return;}
-      h+=`<tr><td>${esc(fmtD(P.date)||"—")}</td><td><b>${esc(recId(x)||x.memo||"—")}</b></td><td>${esc(recTp(x)||timingLabel(P.timing)||"—")}</td><td><a class="btn ghost small" href="#${encodeURIComponent(x.raw)}">${esc(scoreSummary(P))}</a></td><td>${recTags(x).map(t=>`<span class="mini">${esc(t)}</span>`).join("")}</td><td><button class="btn ghost small danger" data-del="${x.ts}">削除</button></td></tr>`;});
+      h+=`<tr><td>${esc(fmtD(P.date)||"—")}</td><td><b>${esc(recId(x)||x.memo||"—")}</b></td><td>${esc(recTp(x)||timingLabel(P.timing)||"—")}</td><td><a class="btn ghost small" href="#${encodeURIComponent(x.raw)}">${esc(scoreSummary(P))}</a></td><td>${recTags(x).map(t=>`<span class="mini">${esc(t)}</span>`).join("")}${sheet.url&&!x.sent?`<span class="mini" style="color:var(--band-poor)">未送信</span>`:""}</td><td><button class="btn ghost small danger" data-del="${x.ts}">削除</button></td></tr>`;});
     h+=`</tbody></table></div>`;
   } else {
     const byId={}; list.forEach(x=>{const k=recId(x)||"（ID未設定）";(byId[k]=byId[k]||[]).push(x);});
@@ -273,7 +305,16 @@ function render(){
     h+=`</tbody></table></div>`;
   }
   h+=`<div class="rowend"><button class="btn small" id="b_hcsv">表示中をCSVコピー</button><button class="btn small" id="b_bk">バックアップをコピー</button><button class="btn small" id="b_rs">バックアップを取り込み</button><button class="btn small danger" id="b_hclear">全削除</button></div>
-  <p class="note">記録はこの端末のブラウザ内だけに保存されます。別の端末に移すときは「バックアップをコピー」→移し先で「取り込み」。</p></section>`;
+  <p class="note">${sheet.url?"記録はこの端末に保存し、あわせて設定したスプレッドシートへ送ります。":"記録はこの端末のブラウザ内だけに保存されます。"}別の端末に移すときは「バックアップをコピー」→移し先で「取り込み」。</p></section>`;
+  const nUn=unsent().length;
+  h+=`<section class="card"><h2 style="margin:0 0 6px">スプレッドシート連携 <small>${sheet.url?"オン":"オフ"}${sheet.url&&nUn?`・未送信 ${nUn}件`:""}</small></h2>
+  <details ${sheet.url?"":"open"}><summary>${sheet.url?"設定を見る・変える":"設定する"}</summary>
+  <p class="sub">「記録に保存」を押したとき、同じ内容を自分のGoogleスプレッドシートにも1行ずつ足します。送るのは研究ID・時点・タグ・メモ・スコア・回答だけです（氏名・カルテ番号は入れないでください）。送り先のURLはこの端末にだけ保存されます。</p>
+  <div class="field"><label>送り先URL（Apps Script のウェブアプリURL）</label><input id="s_url" value="${esc(sheet.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <div class="rowend"><button class="btn small primary" id="b_surl">保存して接続テスト</button>${sheet.url?`<button class="btn small danger" id="b_soff">連携をやめる</button>`:""}</div></details>
+  ${sheet.url?`<div class="rowend"><button class="btn small" id="b_sall">全件を送り直す</button><button class="btn small ${nUn?"primary":""}" id="b_sun">未送信を送る（${nUn}件）</button></div>`:""}
+  <div id="sheetmsg" class="${sheetMsg.cls}" style="text-align:right;margin-top:6px">${esc(sheetMsg.text)}</div>
+  <p class="note">この端末で記録を削除しても、スプレッドシートの行は消えません（表の側で消してください）。タグを直して保存し直すと、表の同じ記録が書き換わります。</p></section>`;
   app.innerHTML=h;
   const $=id=>document.getElementById(id);
   const on=(id,fn)=>{const el=$(id);if(el)el.onclick=fn;};
@@ -284,10 +325,19 @@ function render(){
   on("b_copy",()=>{keepFields();copyText([CSV_HEAD,...csvOf(current,edit)].join("\n"),$("b_copy"),"コピーしました");});
   on("b_keep",()=>{keepFields();
     if(!edit.id){$("msg").className="err";$("msg").textContent="研究IDを入れてください";$("t_id").focus();return;}
-    const rec={ts:Date.now(),raw:current.raw,id:edit.id,tp:edit.tp,tags:edit.tags,memo:edit.memo};
+    const rec={ts:Date.now(),raw:current.raw,id:edit.id,tp:edit.tp,tags:edit.tags,memo:edit.memo,sent:0};
     const i=history.findIndex(x=>x.raw===current.raw);
     if(i>=0){rec.ts=history[i].ts;history[i]=rec;}else history.push(rec);
-    saveLS("sq_received",history);edit.saved=true;render();$("msg").className="ok";$("msg").textContent="保存しました（"+edit.id+(edit.tp?" / "+edit.tp:"")+"）";});
+    saveLS("sq_received",history);edit.saved=true;render();$("msg").className="ok";$("msg").textContent="保存しました（"+edit.id+(edit.tp?" / "+edit.tp:"")+"）";
+    if(sheet.url)syncNow(unsent());});
+  on("b_surl",()=>{const u=$("s_url").value.trim();
+    if(!SHEET_URL_OK.test(u)){sheetMsg={cls:"err",text:"URLの形が違います。https://script.google.com/macros/s/…/exec を貼ってください。"};showSheetMsg();return;}
+    const old=sheet.url;sheet={url:u};sheetMsg={cls:"sub",text:"接続テスト中…"};showSheetMsg();
+    postSheet({kneeq:1,ping:1}).then(()=>{saveLS("kq_sheet",sheet);if(old!==u)history.forEach(x=>{x.sent=0;});saveLS("sq_received",history);const n=unsent().length;sheetMsg={cls:"ok",text:"つながりました。"+(n?`未送信が ${n} 件あります。「未送信を送る」で表に入ります。`:"")};render();})
+      .catch(e=>{sheet={url:old};sheetMsg={cls:"err",text:"つながりませんでした（"+e.message+"）。URLと、ウェブアプリの公開設定（アクセスできるユーザー：全員）を確かめてください。"};render();});});
+  on("b_soff",()=>{const b=$("b_soff");if(!b.dataset.armed){b.dataset.armed="1";b.textContent="もう一度押すと連携をやめる";return;}sheet={url:""};saveLS("kq_sheet",sheet);sheetMsg={cls:"sub",text:"連携をやめました。これ以降は端末内だけに保存します。"};render();});
+  on("b_sun",()=>syncNow(unsent()));
+  on("b_sall",()=>{const b=$("b_sall");if(!b.dataset.armed){b.dataset.armed="1";b.textContent="もう一度押すと全件を送り直す";return;}syncNow(history);});
   on("b_paste",()=>{const v=$("paste").value.trim();if(!v)return;const m=v.match(/#(.*)$/);location.hash="#"+encodeURIComponent(decodeURIComponent(m?m[1]:v));});
   document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{view.mode=b.dataset.mode;saveLS("kq_view",view);render();});
   const fid=$("f_id"),ftag=$("f_tag"),fq=$("f_q");
